@@ -4,7 +4,7 @@
 " Credits: David Elentok
 " Credits: ArchiveTasks() added by Nik van der Ploeg
 " Description: Syntax highlighting for PlainTasks files.
-" Version: 0.2.250529-a
+" Version: 0.3.261224-a
 
 " Only do this when not done yet for this buffer
 if exists("b:did_ftplugin")
