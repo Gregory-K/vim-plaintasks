@@ -67,14 +67,100 @@ function! AddTaskNote()
     startinsert!
 endfunction
 
+" Return the date of the @done or @cancelled tag, or '' if there is none.
+function! s:TaskDate(line) abort
+    return matchstr(a:line, '\C@\%(done\|cancelled\)\s*(\zs[^)]*\ze)')
+endfunc
+
+" Return the name of a project line, or '' if the line is not a project.
+" Tags may follow the colon, e.g. 'Docs: @high'.
+function! s:ProjectName(line) abort
+    let first_char = '\%(\w\|[^\x01-\x7F]\)'
+    let tags = '\%(@\S\+\%((.\{-})\)\?\s*\)*'
+    if a:line !~# '^\s*#\?' . first_char . '.*:\s*' . tags . '$'
+        return ''
+    endif
+    return matchstr(a:line, '^\s*\zs.*\ze:\%(\s\|$\)')
+endfunc
+
+" Collect the done and cancelled tasks, each with its notes.
+" 'text' holds the lines to archive, 'lnums' the line numbers they come from.
+function! s:CollectFinishedTasks(lines) abort
+    let tasks = []
+    let projects = []
+    let task = {}
+    let lnum = 0
+
+    for line in a:lines
+        let lnum += 1
+        let depth = strlen(matchstr(line, '^\s*'))
+        let project = s:ProjectName(line)
+
+        if line =~# '^\s*[+x]\s'
+            " The task belongs to every open project with a smaller indent
+            let parents = filter(copy(projects), {_, p -> p.depth < depth})
+            let prefix = join(map(parents, {_, p -> p.name}), ' / ')
+            let prefix .= prefix != '' ? ': ' : ''
+            let symbol = matchstr(line, '^\s*\zs[+x]')
+            let content = substitute(line, '^\s*[+x]\s*', '', '')
+            let task = {
+                \ 'text': ["\t" . symbol . ' ' . prefix . content],
+                \ 'lnums': [lnum],
+                \ 'date': s:TaskDate(line)
+                \ }
+            call add(tasks, task)
+
+        elseif line =~# '^\s*-\s'
+            let task = {}
+
+        " A separator closes the projects at its indent or deeper
+        elseif line =~# '^\s*---.\{3,5}---\+$'
+            call filter(projects, {_, p -> p.depth < depth})
+            let task = {}
+
+        " So does a project, before it opens itself
+        elseif project != ''
+            call filter(projects, {_, p -> p.depth < depth})
+            call add(projects, {'name': project, 'depth': depth})
+            let task = {}
+
+        " Notes, exactly two tabs
+        elseif line =~# '^\s\+\S' && !empty(task)
+            call add(task.text, "\t\t" . substitute(line, '^\s*', '', ''))
+            call add(task.lnums, lnum)
+
+        else
+            let task = {}
+        endif
+    endfor
+
+    return tasks
+endfunc
+
+" Move the done and cancelled tasks, with their notes, to the Archive section.
+" The section is sorted by date, newest first.
 function! ArchiveTasks() abort
     let orig_line = line('.')
     let orig_col = col('.')
 
     try
-        " Find or create Archive section
-        let archive_start = search('^Archive:', 'n')
+        let lines = getline(1, '$')
+        let archive_start = match(lines, '\C^Archive:\s*\%(@.*\)\?$') + 1
 
+        let active_lines = archive_start == 0
+            \ ? lines : lines[: archive_start - 1][: -2]
+        let tasks = s:CollectFinishedTasks(active_lines)
+        if empty(tasks)
+            echo 'Nothing to archive'
+            return
+        endif
+
+        let lines_to_delete = []
+        for task in tasks
+            call extend(lines_to_delete, task.lnums)
+        endfor
+
+        " Create the Archive section
         if archive_start == 0
             call append(line('$'), [
                 \ '', '', '---- ✄ -----------------------',
@@ -83,220 +169,57 @@ function! ArchiveTasks() abort
             let archive_start = line('$')
         endif
 
-        " Collect all lines, stop before Archive section
-        let lines = getbufline('%', 1, archive_start - 1)
-        let tasks_to_archive = []
-        let lines_to_delete = []
-        let current_project = ''
-        let current_subproject = ''
-        let current_task = ''
-        let task_notes = []
-        let task_line_num = 0
-        let i = 0
-
-        " Parse lines
-        while i < len(lines)
-            let line = lines[i]
-            let line_num = i + 1  " 1-based line number
-            let indent = matchstr(line, '^\s*')
-
-            " Detect project headers
-            if line =~ '^[A-Z._]\+:$'
-                let current_project = substitute(line, ':$', '', '')
-                let current_subproject = ''
-
-            " Detect subproject headers
-            elseif line =~ '^\s\+[a-zA-Z0-9][^:]\+:$'
-                let current_subproject = substitute(line, '^\s*', '', '')
-                let current_subproject = substitute(current_subproject, ':$', '', '')
-
-            " Detect tasks (done, cancelled, or active)
-            elseif line =~ '^\s*[+\-x]\s'
-                " Store previous task if done or cancelled
-                if current_task != '' && (current_task =~ '^\s*[+x]\s')
-                    let date = matchstr(current_task, '@done (\zs[^)]*\ze)')
-                    if date == ''
-                        let date = matchstr(current_task, '@cancelled (\zs[^)]*\ze)')
-                    endif
-                    call add(tasks_to_archive, {
-                        \ 'project': current_project,
-                        \ 'subproject': current_subproject,
-                        \ 'task': current_task,
-                        \ 'notes': task_notes,
-                        \ 'date': date
-                        \ })
-                    " Delete both the task line and its notes
-                    call add(lines_to_delete, task_line_num)
-                    if !empty(task_notes)
-                        let first_note_line = task_line_num + 1
-                        let last_note_line = first_note_line + len(task_notes) - 1
-                        call extend(lines_to_delete, range(first_note_line, last_note_line))
-                    endif
-                endif
-
-                " Start tracking a new task
-                let current_task = line
-                let task_notes = []
-                let task_line_num = line_num
-
-            " Detect notes
-            elseif line =~ '^\s\+[^+\-x#].*' && current_task != ''
-                call add(task_notes, line)
-
-            " Clear task on section headers or separators
-            elseif line =~ '^#' || line =~ '^\s*$' || line =~ '^----'
-                if current_task != '' && (current_task =~ '^\s*[+x]\s')
-                    let date = matchstr(current_task, '@done (\zs[^)]*\ze)')
-                    if date == ''
-                        let date = matchstr(current_task, '@cancelled (\zs[^)]*\ze)')
-                    endif
-                    call add(tasks_to_archive, {
-                        \ 'project': current_project,
-                        \ 'subproject': current_subproject,
-                        \ 'task': current_task,
-                        \ 'notes': task_notes,
-                        \ 'date': date
-                        \ })
-                    " Delete both the task line and its notes
-                    call add(lines_to_delete, task_line_num)
-                    if !empty(task_notes)
-                        let first_note_line = task_line_num + 1
-                        let last_note_line = first_note_line + len(task_notes) - 1
-                        call extend(lines_to_delete, range(first_note_line, last_note_line))
-                    endif
-                endif
-                let current_task = ''
-                let task_notes = []
-                let task_line_num = 0
-                let current_subproject = ''
-
+        " The section ends before the first unindented line that is not a task.
+        " Trailing blank lines are left in place.
+        let archive_end = archive_start
+        for lnum in range(archive_start + 1, line('$'))
+            let line = getline(lnum)
+            if line =~# '^\s*$'
+                continue
+            elseif line !~# '^\s' && line !~# '^[+x]\s'
+                break
             endif
-            let i += 1
-        endwhile
+            let archive_end = lnum
+        endfor
 
-        " Store last task if done or cancelled
-        if current_task != '' && (current_task =~ '^\s*[+x]\s')
-            let date = matchstr(current_task, '@done (\zs[^)]*\ze)')
-            if date == ''
-                let date = matchstr(current_task, '@cancelled (\zs[^)]*\ze)')
-            endif
-            call add(tasks_to_archive, {
-                \ 'project': current_project,
-                \ 'subproject': current_subproject,
-                \ 'task': current_task,
-                \ 'notes': task_notes,
-                \ 'date': date
-                \ })
-            " Delete both the task line and its notes
-            call add(lines_to_delete, task_line_num)
-            if !empty(task_notes)
-                let first_note_line = task_line_num + 1
-                let last_note_line = first_note_line + len(task_notes) - 1
-                call extend(lines_to_delete, range(first_note_line, last_note_line))
-            endif
-        endif
-
-        " Delete the original task lines
-        " (in reverse order to avoid line number shifts)
-        if !empty(lines_to_delete)
-            let lines_to_delete = uniq(sort(lines_to_delete, 'n'))
-            let i = len(lines_to_delete) - 1
-            while i >= 0
-                execute lines_to_delete[i] . 'delete'
-                let i -= 1
-            endwhile
-        endif
-
-        " We need to search for the archive section again
-        " since line numbers may have changed
-        let archive_start = search('^Archive:', 'n')
-
-        " Gather existing archived tasks and notes
-        let archive_lines = getbufline('%', archive_start + 1, '$')
-        let current_archive_task = ''
-        let archive_notes = []
-        for line in archive_lines
-            if line =~ '^\s*[+x]\s'
-                " Store previous archive task
-                if current_archive_task != ''
-                    let date = matchstr(current_archive_task, '@done (\zs[^)]*\ze)')
-                    if date == ''
-                        let date = matchstr(current_archive_task, '@cancelled (\zs[^)]*\ze)')
-                    endif
-                    call add(tasks_to_archive, {
-                        \ 'project': '',
-                        \ 'subproject': '',
-                        \ 'task': current_archive_task,
-                        \ 'notes': archive_notes,
-                        \ 'line': 0,
-                        \ 'date': date
-                        \ })
-                endif
-                let current_archive_task = line
-                let archive_notes = []
-            elseif line =~ '^\s\+.*' && current_archive_task != ''
-                call add(archive_notes, line)
+        " Gather the archived tasks, each with all the lines below it.
+        " Lines above the first task stay on top.
+        let top_lines = []
+        let task = {}
+        for line in getline(archive_start + 1, archive_end)
+            if line =~# '^\s*[+x]\s'
+                let task = {'text': [line], 'date': s:TaskDate(line)}
+                call add(tasks, task)
+            elseif empty(task)
+                call add(top_lines, line)
+            else
+                call add(task.text, line)
             endif
         endfor
-        " Store last archived task
-        if current_archive_task != ''
-            let date = matchstr(current_archive_task, '@done (\zs[^)]*\ze)')
-            if date == ''
-                let date = matchstr(current_archive_task, '@cancelled (\zs[^)]*\ze)')
-            endif
-            call add(tasks_to_archive, {
-                \ 'project': '',
-                \ 'subproject': '',
-                \ 'task': current_archive_task,
-                \ 'notes': archive_notes,
-                \ 'line': 0,
-                \ 'date': date
-                \ })
-        endif
 
         " Sort tasks by date (newest first)
-        let tasks_to_archive = sort(tasks_to_archive, {a, b ->
-            \ b.date > a.date ? 1 :
-            \ b.date < a.date ? -1 : 0
+        call sort(tasks, {a, b ->
+            \ b.date ># a.date ? 1 :
+            \ b.date <# a.date ? -1 : 0
             \ })
 
-        " Prepare archive lines
-        let new_archive_lines = []
-        for task in tasks_to_archive
-            let task_line = task.task
-            let symbol = matchstr(task_line, '^[ \t]*\zs[+x]\ze\s')
-            let task_content = substitute(task_line, '^[ \t]*[+x]\s*', '', '')
-            let prefix = ''
-            if task.project != ''
-                let prefix = task.project
-                if task.subproject != ''
-                    let prefix .= ' / ' . task.subproject . ': '
-                else
-                    let prefix .= ': '
-                endif
-            endif
-
-            " Exactly one tab for tasks
-            call add(new_archive_lines, "\t" . symbol . ' ' . prefix . task_content)
-
-            " Exactly two tabs for notes
-            for note in task.notes
-                let note_content = substitute(note, '^\s*', '', '')
-                call add(new_archive_lines, "\t\t" . note_content)
-            endfor
+        let archive_lines = top_lines
+        for task in tasks
+            call extend(archive_lines, task.text)
         endfor
 
-        " Clear existing archive lines before replacing
-        let archive_end = search('^## ', 'n')
-        if archive_end == 0 || archive_end <= archive_start
-            let archive_end = line('$') + 1
+        " Replace the archive first, the line numbers above it stay valid.
+        " Unlike ':delete', deletebufline() ignores closed folds.
+        if archive_end > archive_start
+            call deletebufline('%', archive_start + 1, archive_end)
         endif
-        if archive_start + 1 < archive_end
-            execute (archive_start + 1) . ',' . (archive_end - 1) . 'delete _'
-        endif
+        call append(archive_start, archive_lines)
+        for lnum in reverse(copy(lines_to_delete))
+            call deletebufline('%', lnum)
+        endfor
 
-        " Append the new archived tasks
-        call append(archive_start, new_archive_lines)
+        " Keep the cursor on its line
+        let orig_line -= len(filter(lines_to_delete, {_, l -> l < orig_line}))
 
     catch
         echohl ErrorMsg
