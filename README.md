@@ -18,6 +18,9 @@ The `master` branch mirrors the original repository (`elentok/plaintasks.vim`).
 
 - Highlighting for the `@spot`, `@low`, `@today`, `@high`, `@critical` tags.
 
+- Time spent on a task, as `@lasted(...)` or `@wasted(...)`, when a task with a  
+  `@started(YYYY-MM-DD HH:MM)` tag is completed or cancelled. `@toggle(...)` tags pause and resume it.
+
 - An improved approach to Archiving functionality _(see Notes)_
 
 - No default Keybindings. User should set their own.  

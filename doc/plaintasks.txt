@@ -32,6 +32,10 @@ This plugin is a fork of
 
 - Highlighting for the '@spot', '@low', '@today', '@high', '@critical' tags.
 
+- Time spent on a task, as '@lasted(...)' or '@wasted(...)', when a task with
+  a '@started(YYYY-MM-DD HH:MM)' tag is completed or cancelled.
+  '@toggle(...)' tags pause and resume it.
+
 - No default Keybindings. User should set their own.
   Available functions:
   `ToggleTask()`, `ToggleTaskDone()`, `ToggleTaskCancelled()`,

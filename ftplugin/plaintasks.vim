@@ -18,32 +18,111 @@ setlocal nowrap
 " setlocal comments+=n:*
 setlocal comments=s1:/-,mb:-,ex:-/
 
-function! ToggleTaskDone()
-    let line = getline('.')
-    let indent = matchstr(line, '^\s*')
-    if line =~ '^\s*+'
-        exec 'substitute/^' . indent . '+/' . indent . '-/'
-        substitute/ *@done.*$//
-    elseif line =~ '^\s*-'
-        exec 'substitute/^' . indent . '-/' . indent . '+/'
-        let text = " @done (" . strftime("%Y-%m-%d %H:%M") .")"
-        exec "normal A" . text
-        normal _
+" Convert a 'YYYY-MM-DD HH:MM' date to minutes, or -1 if it is not valid.
+" Vim's own strptime() is not available on every system.
+function! s:DateToMinutes(date) abort
+    let parts = matchlist(a:date,
+        \ '^\s*\(\d\{4}\)-\(\d\{1,2}\)-\(\d\{1,2}\)' .
+        \ '\s\+\(\d\{1,2}\):\(\d\{1,2}\)\s*$')
+    if empty(parts)
+        return -1
     endif
+
+    let [year, month, day, hour, minute] =
+        \ map(parts[1:5], {_, part -> str2nr(part)})
+    if month < 1 || month > 12 || day < 1 || day > 31
+        \ || hour > 23 || minute > 59
+        return -1
+    endif
+
+    " Count the days with March as the first month, so that a leap day is
+    " the last day of its year
+    let year -= month < 3
+    let days = 365 * year + year / 4 - year / 100 + year / 400
+    let days += (((month + 9) % 12) * 306 + 5) / 10 + day - 1
+    return days * 1440 + hour * 60 + minute
+endfunc
+
+" Format minutes as in the Sublime Text plugin, e.g. '0:36', '2 days, 23:59'.
+function! s:FormatMinutes(minutes) abort
+    let days = a:minutes / 1440
+    let rest = a:minutes % 1440
+    let parts = []
+    if days > 0
+        call add(parts, days . (days == 1 ? ' day' : ' days'))
+    endif
+    if rest > 0
+        call add(parts, printf('%d:%02d', rest / 60, rest % 60))
+    endif
+    return empty(parts) ? 'a bit' : join(parts, ', ')
+endfunc
+
+" Return the time spent on a task until the 'now' date, without its pauses.
+" Return '' if the task has no @started date, or if any date is not valid.
+function! s:TimeSpent(line, now) abort
+    let started = matchstr(a:line, '\C@started(\zs[^)]*\ze)')
+    if started == ''
+        return ''
+    endif
+
+    " Each @toggle pauses or resumes the task, in turn
+    let dates = [started]
+    let nth = 1
+    let toggle = matchstr(a:line, '\C@toggle(\zs[^)]*\ze)', 0, nth)
+    while toggle != ''
+        call add(dates, toggle)
+        let nth += 1
+        let toggle = matchstr(a:line, '\C@toggle(\zs[^)]*\ze)', 0, nth)
+    endwhile
+    call add(dates, a:now)
+
+    let minutes = map(dates, {_, date -> s:DateToMinutes(date)})
+    let total = 0
+    " A last date without a pair means that the task was paused
+    for i in range(0, len(minutes) - 2, 2)
+        let total += minutes[i + 1] - minutes[i]
+    endfor
+
+    if index(minutes, -1) >= 0 || total < 0
+        echohl WarningMsg
+        echo 'Time not calculated, check the @started and @toggle dates'
+        echohl None
+        return ''
+    endif
+    return s:FormatMinutes(total)
+endfunc
+
+" Finish the task on the current line, or reopen it if already finished.
+" Finishing adds the state tag, and the time tag if the task has a start date.
+function! s:ToggleFinished(symbol, state_tag, time_tag) abort
+    let line = getline('.')
+    if line =~# '^\s*' . a:symbol . '\s'
+        let line = substitute(line, '^\s*\zs' . a:symbol, '-', '')
+        let line = substitute(line,
+            \ '\C\s*' . a:state_tag . '\>\%(\s*([^)]*)\)\?', '', '')
+        let line = substitute(line, '\C\s*' . a:time_tag . '([^)]*)', '', '')
+    elseif line =~# '^\s*-\s'
+        let now = strftime('%Y-%m-%d %H:%M')
+        let time_spent = s:TimeSpent(line, now)
+        let line = substitute(line, '^\s*\zs-', a:symbol, '')
+        let line = substitute(line, '\s*$', '', '')
+        let line .= ' ' . a:state_tag . ' (' . now . ')'
+        if time_spent != ''
+            let line .= ' ' . a:time_tag . '(' . time_spent . ')'
+        endif
+    else
+        return
+    endif
+    call setline('.', line)
+    normal! _
+endfunc
+
+function! ToggleTaskDone()
+    call s:ToggleFinished('+', '@done', '@lasted')
 endfunc
 
 function! ToggleTaskCancelled()
-    let line = getline('.')
-    let indent = matchstr(line, '^\s*')
-    if line =~ '^\s*x'
-        exec 'substitute/^' . indent . 'x/' . indent . '-/'
-        substitute/ *@cancelled.*$//
-    elseif line =~ '^\s*-'
-        exec 'substitute/^' . indent . '-/' . indent . 'x/'
-        let text = " @cancelled (" . strftime("%Y-%m-%d %H:%M") .")"
-        exec "normal A" . text
-        normal _
-    endif
+    call s:ToggleFinished('x', '@cancelled', '@wasted')
 endfunc
 
 function! ToggleTask()
