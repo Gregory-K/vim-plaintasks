@@ -3,9 +3,9 @@
 `vim-plaintasks` is a lightweight plugin for [Vim](https://www.vim.org) and [Neovim](https://neovim.io) that offers basic syntax support & task management for the [PlainTasks](https://github.com/aziz/PlainTasks) format.
 
 This plugin is a fork of [elentok/plaintasks.vim](https://github.com/elentok/plaintasks.vim).  
-The `master` branch mirrors the original repository (`elentok/plaintasks.vim`).
+The `master_upstream` branch mirrors the original repository (`elentok/plaintasks.vim`).
 
-**The default `custom` branch provides:**
+**This fork provides:**
 
 - Auto-detection for the following file extensions:  
   `*.TODO`, `TODO`, `*.todo`, `*.todolist`, `*.taskpaper`, `*.tasks`  
