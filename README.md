@@ -26,7 +26,7 @@ The `master` branch mirrors the original repository (`elentok/plaintasks.vim`).
 - No default Keybindings. User should set their own.  
   Available functions:  
   `ToggleTask()`, `ToggleTaskDone()`, `ToggleTaskCancelled()`,  
-  `AddTaskNote()`, `ArchiveTasks()`, `TaskSeparator()`
+  `AddTaskNote()`, `AddTaskTag()`, `ArchiveTasks()`, `TaskSeparator()`
 
 GitHub: <https://github.com/Gregory-K/vim-plaintasks>  
 Mod   : Gregory.K
@@ -82,6 +82,8 @@ No default mappings provided. User should define their own in `.vimrc`.
 - ToggleTaskDone()
 - ToggleTaskCancelled()
 - AddTaskNote()
+- AddTaskTag('started')  
+  _(adds the tag with the current date, also for 'toggle' and 'created')_
 - ArchiveTasks()
 - TaskSeparator()
 
@@ -106,6 +108,9 @@ function! s:SetupPlainTasksMappings()
     noremap  <silent> <buffer> <Esc>d :call ToggleTaskDone()<CR>
     noremap  <silent> <buffer> <Esc>x :call ToggleTaskCancelled()<CR>
     noremap  <silent> <buffer> <Esc>n :call AddTaskNote()<CR>
+    noremap  <silent> <buffer> <Esc>s :call AddTaskTag('started')<CR>
+    noremap  <silent> <buffer> <Esc>p :call AddTaskTag('toggle')<CR>
+    noremap  <silent> <buffer> <Esc>c :call AddTaskTag('created')<CR>
     nnoremap <silent> <buffer> <Esc>a :call ArchiveTasks()<CR>
   else  " Windows
     nnoremap <silent> <buffer> <A-t> :call ToggleTask()<CR>
@@ -113,6 +118,9 @@ function! s:SetupPlainTasksMappings()
     noremap  <silent> <buffer> <A-d> :call ToggleTaskDone()<CR>
     noremap  <silent> <buffer> <A-x> :call ToggleTaskCancelled()<CR>
     noremap  <silent> <buffer> <A-n> :call AddTaskNote()<CR>
+    noremap  <silent> <buffer> <A-s> :call AddTaskTag('started')<CR>
+    noremap  <silent> <buffer> <A-p> :call AddTaskTag('toggle')<CR>
+    noremap  <silent> <buffer> <A-c> :call AddTaskTag('created')<CR>
     nnoremap <silent> <buffer> <A-a> :call ArchiveTasks()<CR>
   endif
   iabbr <buffer> -- <C-R>=TaskSeparator()<CR>

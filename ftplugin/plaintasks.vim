@@ -18,6 +18,11 @@ setlocal nowrap
 " setlocal comments+=n:*
 setlocal comments=s1:/-,mb:-,ex:-/
 
+" Return the current date as it is written in the tags.
+function! s:CurrentDate() abort
+    return strftime('%Y-%m-%d %H:%M')
+endfunc
+
 " Convert a 'YYYY-MM-DD HH:MM' date to minutes, or -1 if it is not valid.
 " Vim's own strptime() is not available on every system.
 function! s:DateToMinutes(date) abort
@@ -102,7 +107,7 @@ function! s:ToggleFinished(symbol, state_tag, time_tag) abort
             \ '\C\s*' . a:state_tag . '\>\%(\s*([^)]*)\)\?', '', '')
         let line = substitute(line, '\C\s*' . a:time_tag . '([^)]*)', '', '')
     elseif line =~# '^\s*-\s'
-        let now = strftime('%Y-%m-%d %H:%M')
+        let now = s:CurrentDate()
         let time_spent = s:TimeSpent(line, now)
         let line = substitute(line, '^\s*\zs-', a:symbol, '')
         let line = substitute(line, '\s*$', '', '')
@@ -134,6 +139,28 @@ function! ToggleTask()
     else
         exec "normal I- "
     endif
+endfunc
+
+" Add a tag with the current date to the open task on the current line,
+" e.g. AddTaskTag('started'). Only @toggle can be added more than once.
+function! AddTaskTag(name) abort
+    let line = getline('.')
+    let tag = '@' . a:name
+    if line !~# '^\s*-\s'
+        return
+    elseif a:name !=# 'toggle' && line =~# '\s' . tag . '('
+        echo 'The task already has a ' . tag . ' date'
+        return
+    endif
+
+    let dated_tag = tag . '(' . s:CurrentDate() . ')'
+    let bare_tag = '\C\s\zs' . tag . '\ze\%(\s\|$\)'
+    if line =~# bare_tag
+        let line = substitute(line, bare_tag, dated_tag, '')
+    else
+        let line = substitute(line, '\s*$', '', '') . ' ' . dated_tag
+    endif
+    call setline('.', line)
 endfunc
 
 function! AddTaskNote()
